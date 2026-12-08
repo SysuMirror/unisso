@@ -18,6 +18,17 @@
 // Configuration (environment first, sensible defaults)
 // ===========================================================================
 
+// One password-verification upstream: an application that keeps its own
+// account database and exposes an internal verify endpoint so its existing
+// users can log in here on first use (identity/email match, else JIT).
+struct UpstreamConfig {
+    std::string id;          // provider id, stored as user_identities.provider
+    std::string apiBase;     // e.g. http://group-sysudate.clouds.svc:8080
+    std::string verifyPath = "/internal/unisso/verify";
+    std::string proxySecret; // shared secret sent via authHeader
+    std::string authHeader = "X-Upstream-Proxy";
+};
+
 struct AppConfig {
     int port = 8080;
     std::string issuer = "https://sso.ssemarket.cn";
@@ -61,10 +72,11 @@ struct AppConfig {
     bool smtpStartTls = false;
 
     bool sseEnabled = true;
-    // sysudate (FancyU) upstream: proxy password verification for JIT logins.
-    bool sysudateEnabled = false;
-    std::string sysudateApiBase = "http://group-sysudate.clouds.svc.cluster.local:8080";
-    std::string sysudateProxySecret;
+    // Generic password-verification upstreams (UPSTREAMS_JSON, array of
+    // {id, api_base, verify_path, proxy_secret, auth_header}): a local login
+    // miss falls back to each configured upstream in order; a verified
+    // account is matched by bound identity or email, else JIT-created.
+    std::vector<UpstreamConfig> upstreams;
     std::string sseApiBase = "https://ssemarket.cn/api";
     std::string sseWebBase = "https://ssemarket.cn";
     std::string sseAesKey = "<AES_KEY>";
@@ -540,19 +552,21 @@ namespace migrations {
 void run();
 }
 
-// sysudate (FancyU) upstream account-password login adapter: proxy verify +
-// identity/email match JIT, mirroring the sse:: model.
-namespace sysudate {
+// Generic upstream account-password login adapter: proxy verify +
+// identity/email match JIT, mirroring the sse:: model but driven entirely by
+// UpstreamConfig (no application is special-cased in code).
+namespace upstream {
 struct Profile {
-    std::string accountId;   // sysudate accounts.id
+    std::string accountId;   // upstream-local account id (stringified)
     std::string email;
     std::string username;
 };
-bool verify(const std::string& login, const std::string& password,
-            Profile& profile, std::string& error);
+bool verify(const UpstreamConfig& cfg, const std::string& login,
+            const std::string& password, Profile& profile, std::string& error);
 // rejectReason (optional) explains a null return; currently unused (reserved
 // for future bind-refusal cases).
-std::optional<User> upsertUser(const Profile& profile, const std::string& password,
+std::optional<User> upsertUser(const UpstreamConfig& cfg, const Profile& profile,
+                               const std::string& password,
                                std::string* rejectReason = nullptr);
 }
 

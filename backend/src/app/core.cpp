@@ -151,11 +151,49 @@ void AppConfig::load() {
     smtpStartTls = util::envBool("UNISSO_SMTP_STARTTLS", yBool("smtp.starttls", false));
 
     sseEnabled = util::envBool("SSE_ENABLED", yBool("sse.enabled", true));
-    sysudateEnabled = util::envBool("SYSUDATE_ENABLED", yBool("sysudate.enabled", false));
-    sysudateApiBase = util::env("SYSUDATE_API_BASE",
-                                yStr("sysudate.api_base",
-                                     "http://group-sysudate.clouds.svc.cluster.local:8080"));
-    sysudateProxySecret = util::env("SYSUDATE_PROXY_SECRET", yStr("sysudate.proxy_secret", ""));
+    // UPSTREAMS_JSON: [{"id":"sysudate","api_base":"http://...","verify_path":
+    // "/internal/unisso/verify","proxy_secret":"...","auth_header":"X-Unisso-Proxy"}]
+    // (id/proxy_secret required; the rest optional). UPSTREAMS_FILE points at a
+    // JSON file with the same shape — the escape-free option when the value is
+    // injected through a supervisor-style environment= line. Entries with an
+    // empty id or secret are dropped: a proxy endpoint without authentication
+    // would be a public password oracle.
+    {
+        std::string raw;
+        std::string file = util::trim(util::env("UPSTREAMS_FILE", yStr("upstreams.file", "")));
+        if (!file.empty()) {
+            std::string content;
+            if (util::readFile(file, content)) raw = util::trim(content);
+            else std::cerr << "[upstream] cannot read UPSTREAMS_FILE " << file << std::endl;
+        }
+        if (raw.empty()) raw = util::trim(util::env("UPSTREAMS_JSON", yStr("upstreams.json", "")));
+        if (!raw.empty()) {
+            JsonValue parsed = jsonx::parse(raw);
+            if (parsed.getType() == JsonValue::ARRAY) {
+                for (const auto& item : parsed.asArray()) {
+                    if (item.getType() != JsonValue::OBJECT) continue;
+                    auto obj = item.asObject();
+                    UpstreamConfig cfg;
+                    cfg.id = util::trim(jsonx::getString(obj, "id"));
+                    cfg.apiBase = util::trim(jsonx::getString(obj, "api_base"));
+                    cfg.verifyPath = util::trim(jsonx::getString(obj, "verify_path",
+                                                                "/internal/unisso/verify"));
+                    cfg.proxySecret = jsonx::getString(obj, "proxy_secret");
+                    cfg.authHeader = util::trim(jsonx::getString(obj, "auth_header",
+                                                                "X-Upstream-Proxy"));
+                    if (cfg.id.empty() || cfg.proxySecret.empty() || cfg.apiBase.empty()) {
+                        std::cerr << "[upstream] skipping entry without id/api_base/"
+                                     "proxy_secret" << std::endl;
+                        continue;
+                    }
+                    upstreams.push_back(cfg);
+                }
+            } else {
+                std::cerr << "[upstream] UPSTREAMS_JSON is not a JSON array, ignoring"
+                          << std::endl;
+            }
+        }
+    }
     sseApiBase = util::env("SSE_API_BASE", yStr("sse.api_base", "https://ssemarket.cn/api"));
     sseWebBase = util::env("SSE_WEB_BASE", yStr("sse.web_base", "https://ssemarket.cn"));
     sseAesKey = util::env("SSE_AES_KEY", yStr("sse.aes_key", "<AES_KEY>"));

@@ -6,12 +6,23 @@
 #include <iostream>
 #include <mutex>
 
-// sysudate (FancyU, 中意你) upstream account-password login adapter.
-// Mirrors the sse:: JIT model: when a local UniSSO login fails, we ask the
-// sysudate backend (cluster-internal service) to verify the credentials.
-// A verified account is matched by bound identity (user_identities
-// provider='sysudate'), then by email; either way the just-verified password
-// is adopted as the UniSSO password so subsequent logins stay local.
+// Generic upstream account-password login adapter.
+//
+// An upstream is any application that keeps its own account database and
+// exposes an internal verify endpoint (contract below); it is fully described
+// by UpstreamConfig, so no application is special-cased in code. When a local
+// UniSSO login fails, the credentials are proxied to the upstream; a verified
+// account is matched by bound identity (user_identities.provider == cfg.id),
+// then by email; either way the just-verified password is adopted so
+// subsequent logins stay local. Mirrors the sse:: JIT model.
+//
+// Verify endpoint contract (POST {cfg.apiBase}{cfg.verifyPath}):
+//   request : header cfg.authHeader: cfg.proxySecret
+//             body {"login": "...", "password": "..."}
+//   response: 200 {"code":200,"account":{"id":<number|string>,"email":"...",
+//                                          "username":"..."}}
+//             401 {"code":401,...} on bad credentials (error is passed through
+//                 as "invalid_credentials" when code==401)
 
 namespace {
 
@@ -71,24 +82,19 @@ HttpResult httpRequest(const std::string& url, const std::string& method,
 
 }  // namespace
 
-namespace sysudate {
+namespace upstream {
 
-bool verify(const std::string& login, const std::string& password,
-            Profile& profile, std::string& error) {
-    auto& cfg = AppConfig::get();
-    if (cfg.sysudateProxySecret.empty()) {
-        error = "sysudate_not_configured";
-        return false;
-    }
+bool verify(const UpstreamConfig& cfg, const std::string& login,
+            const std::string& password, Profile& profile, std::string& error) {
     std::map<std::string, JsonValue> body;
     body["login"] = JsonValue(util::trim(login));
     body["password"] = JsonValue(password);
-    HttpResult result = httpRequest(cfg.sysudateApiBase + "/internal/unisso/verify", "POST",
+    HttpResult result = httpRequest(cfg.apiBase + cfg.verifyPath, "POST",
                                     JsonValue(body).toJson(), "application/json",
-                                    {"X-Unisso-Proxy: " + cfg.sysudateProxySecret});
+                                    {cfg.authHeader + ": " + cfg.proxySecret});
     std::map<std::string, JsonValue> obj;
     if (!jsonx::parseObject(result.body, obj)) {
-        error = "sysudate_invalid_response";
+        error = "upstream_invalid_response";
         return false;
     }
     auto codeIt = obj.find("code");
@@ -103,12 +109,13 @@ bool verify(const std::string& login, const std::string& password,
     if (code != 200) {
         // 401 invalid credentials is the common "wrong password" case; the
         // caller treats it as a normal failure, everything else gets logged.
-        error = jsonx::getString(obj, "msg", "sysudate_verify_failed");
+        error = code == 401 ? "invalid_credentials"
+                            : jsonx::getString(obj, "msg", "upstream_verify_failed");
         return false;
     }
     auto account = obj.count("account") ? obj["account"].asObject()
                                         : std::map<std::string, JsonValue>{};
-    // sysudate's accounts.id is a MySQL INT: it arrives as a JSON number.
+    // Account ids are upstream-local and may arrive as a JSON number.
     if (account.count("id")) {
         const auto& idv = account["id"];
         if (idv.getType() == JsonValue::NUMBER)
@@ -119,39 +126,39 @@ bool verify(const std::string& login, const std::string& password,
     profile.email = util::lower(util::trim(jsonx::getString(account, "email")));
     profile.username = jsonx::getString(account, "username");
     if (profile.accountId.empty()) {
-        error = "sysudate_userid_missing";
+        error = "upstream_userid_missing";
         return false;
     }
     return true;
 }
 
-std::optional<User> upsertUser(const Profile& profile, const std::string& password,
-                               std::string* rejectReason) {
-    // ① Bound identity hit: the sysudate account already belongs to a user.
+std::optional<User> upsertUser(const UpstreamConfig& cfg, const Profile& profile,
+                               const std::string& password, std::string* rejectReason) {
+    // ① Bound identity hit: the upstream account already belongs to a user.
     auto existing = std::optional<User>{};
     auto rows = Db::query(
-        "SELECT user_id FROM user_identities WHERE provider='sysudate' AND "
-        "provider_user_id=" + Db::quote(profile.accountId) + " AND is_active=1 LIMIT 1");
+        "SELECT user_id FROM user_identities WHERE provider=" + Db::quote(cfg.id) +
+        " AND provider_user_id=" + Db::quote(profile.accountId) + " AND is_active=1 LIMIT 1");
     if (!rows.empty()) existing = repo::findUserById(rows.front().at("user_id"));
 
-    // ② Email match: bind the sysudate identity to the local account.
+    // ② Email match: bind the upstream identity to the local account.
     if (!existing && !profile.email.empty()) {
         auto byEmail = repo::findUserByEmail(profile.email);
         if (byEmail) {
-            // sysudate just verified this password server-side (bcrypt over
-            // the accounts table), and mailbox control was proven at
-            // sysudate registration with a campus email code: binding is safe.
-            // The just-verified password is adopted so future logins work
-            // locally without another proxy round-trip.
+            // The upstream just verified this password server-side (bcrypt over
+            // its own accounts table) and the account was registered with a
+            // verified email: binding is safe. The just-verified password is
+            // adopted so future logins work locally without another proxy
+            // round-trip.
             Db::exec(
                 "INSERT INTO user_identities (id,user_id,provider,provider_user_id,"
                 "provider_username,provider_email,is_active,created_at,updated_at) VALUES (" +
-                Db::quote(util::uuid4()) + "," + Db::quote(byEmail->id) +
-                ",'sysudate'," + Db::quote(profile.accountId) + "," +
+                Db::quote(util::uuid4()) + "," + Db::quote(byEmail->id) + "," +
+                Db::quote(cfg.id) + "," + Db::quote(profile.accountId) + "," +
                 Db::nullable(profile.username) + "," + Db::nullable(profile.email) +
                 ",1,NOW(),NOW())");
-            applog::access("[sysudate] bound account_id=" + profile.accountId +
-                           " to user " + byEmail->id);
+            applog::access("[upstream:" + cfg.id + "] bound account_id=" +
+                           profile.accountId + " to user " + byEmail->id);
             existing = repo::findUserById(byEmail->id);
         }
     }
@@ -161,13 +168,13 @@ std::optional<User> upsertUser(const Profile& profile, const std::string& passwo
         User user;
         user.id = util::uuid4();
         user.email = profile.email;
-        if (user.email.empty()) user.email = profile.accountId + "@sysudate.local";
+        if (user.email.empty()) user.email = profile.accountId + "@" + cfg.id + ".local";
         user.passwordHash = password::hash(password.empty() ? util::randomToken(32) : password);
         std::string baseName = util::trim(profile.username);
         if (baseName.size() > 64) baseName.resize(64);
         auto clash = Db::query(
             "SELECT id FROM users WHERE username=" + Db::quote(baseName) + " LIMIT 1");
-        if (baseName.empty() || !clash.empty()) baseName = "sysudate_" + profile.accountId;
+        if (baseName.empty() || !clash.empty()) baseName = cfg.id + "_" + profile.accountId;
         user.username = baseName;
         user.emailVerified = true;
         user.isActive = true;
@@ -175,11 +182,11 @@ std::optional<User> upsertUser(const Profile& profile, const std::string& passwo
         Db::exec(
             "INSERT INTO user_identities (id,user_id,provider,provider_user_id,"
             "provider_username,provider_email,is_active,created_at,updated_at) VALUES (" +
-            Db::quote(util::uuid4()) + "," + Db::quote(user.id) + ",'sysudate'," +
-            Db::quote(profile.accountId) + "," + Db::nullable(profile.username) + "," +
-            Db::nullable(profile.email) + ",1,NOW(),NOW())");
-        applog::access("[sysudate] jitted account_id=" + profile.accountId +
-                       " as user " + user.id);
+            Db::quote(util::uuid4()) + "," + Db::quote(user.id) + "," + Db::quote(cfg.id) +
+            "," + Db::quote(profile.accountId) + "," + Db::nullable(profile.username) +
+            "," + Db::nullable(profile.email) + ",1,NOW(),NOW())");
+        applog::access("[upstream:" + cfg.id + "] jitted account_id=" +
+                       profile.accountId + " as user " + user.id);
         existing = repo::findUserById(user.id);
     } else if (!password.empty()) {
         // Keep the UniSSO password in sync with what just got verified
@@ -191,4 +198,4 @@ std::optional<User> upsertUser(const Profile& profile, const std::string& passwo
     return existing;
 }
 
-}  // namespace sysudate
+}  // namespace upstream

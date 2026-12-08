@@ -145,28 +145,33 @@ void authLogin(const Request& req, Response& res) {
         }
     }
 
-    // Last upstream fallback: sysudate (FancyU). Existing sysudate users
-    // (campus-email accounts) log in here for the first time; a verified
-    // account is matched by bound identity or email, else created. Unlike
-    // SSE, sysudate also accepts usernames, so no '@' gating here.
-    if (!authenticated && AppConfig::get().sysudateEnabled) {
-        sysudate::Profile profile;
-        std::string sysudateError;
-        if (sysudate::verify(identifier, password, profile, sysudateError)) {
+    // Password-verification upstreams (UPSTREAMS_JSON): existing users of an
+    // upstream application log in here for the first time; a verified account
+    // is matched by bound identity or email, else created. Upstreams accept
+    // usernames too, so no '@' gating here (unlike SSE).
+    if (!authenticated) {
+        for (const auto& cfg : AppConfig::get().upstreams) {
+            upstream::Profile profile;
+            std::string upstreamError;
+            if (!upstream::verify(cfg, identifier, password, profile, upstreamError)) {
+                if (!upstreamError.empty() && upstreamError != "invalid_credentials") {
+                    std::cerr << "[upstream:" << cfg.id << "] login failed for "
+                              << identifier << ": " << upstreamError << std::endl;
+                }
+                continue;
+            }
             std::string rejectReason;
-            auto sysudateUser = sysudate::upsertUser(profile, password, &rejectReason);
-            if (sysudateUser && sysudateUser->isActive) {
-                user = sysudateUser;
+            auto upstreamUser = upstream::upsertUser(cfg, profile, password, &rejectReason);
+            if (upstreamUser && upstreamUser->isActive) {
+                user = upstreamUser;
                 authenticated = true;
+                break;
             } else if (!rejectReason.empty()) {
                 recordFailure(email, ip);
-                http::error(res, 403, "sysudate_bind_conflict",
-                            "该 sysudate 账号已绑定其他 UniSSO 账号，请联系管理员处理。");
+                http::error(res, 403, "upstream_bind_conflict",
+                            "该 " + cfg.id + " 账号已绑定其他 UniSSO 账号，请联系管理员处理。");
                 return;
             }
-        } else if (!sysudateError.empty() && sysudateError != "invalid_credentials") {
-            std::cerr << "[sysudate] login failed for " << identifier << ": "
-                      << sysudateError << std::endl;
         }
     }
 
