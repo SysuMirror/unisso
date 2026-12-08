@@ -50,6 +50,18 @@
           <a :href="jwksUrl" target="_blank" rel="noopener noreferrer">JWKS →</a>
         </div>
       </div>
+      <div class="feature">
+        <span class="feature-num">04</span>
+        <h3>存量用户迁移（密码上游）</h3>
+        <p>
+          平台已有自己的账号库？暴露一个带密钥的内部 verify 端点，老用户<b>首次</b>在 UniSSO
+          输入原账密即自动绑定或建号；之后由 UniSSO 本地直登，与跳转授权<b>两条路径并行</b>、互不干扰。
+        </p>
+        <div class="feature-links">
+          <RouterLink to="/docs#存量用户迁移-密码上游-password-upstream">迁移指南 →</RouterLink>
+          <span class="muted-text">实例级配置，管理员开通</span>
+        </div>
+      </div>
     </div>
 
     <div v-if="loadError" class="alert alert-warning meta-alert">

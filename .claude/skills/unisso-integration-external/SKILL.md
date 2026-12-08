@@ -86,6 +86,96 @@ claims（按已授权的 scope 裁剪）：`sub`/`sso_sub`、`preferred_username
 - `groups` / `organizations` 已移除，不要依赖。
 - 实际授予 = 你申请 ∩ 应用 `allowed_scopes`，并强制包含 `openid`。
 
+## 存量用户迁移（密码上游 / Password Upstream）
+
+**场景**：你的平台已有一批自己的账号（本地密码库），想让这批人直接用同一套账密登录 UniSSO——不必先去 sso 注册再回来绑定。接入后**两条路径并行**，各管一段：
+
+| | 路径 A：跳转授权（上文标准流程） | 路径 B：密码上游（本节） |
+|---|---|---|
+| 谁验证密码 | UniSSO 自己的账号库 | **你的平台**（UniSSO 打代理） |
+| 何时用 | 用户已有 UniSSO 账号 / 新用户注册 | 老用户**第一次**在 UniSSO 输入你平台的账密 |
+| 你要做的事 | 只做 RP（标准 OAuth2） | 额外暴露一个内部 verify 端点 |
+| 迁移效果 | 正常登录 | 首次登录即完成「绑定或建号」，之后本地直登，**不再调用你的平台** |
+
+```
+用户在 sso 登录页输入 (login, password)
+        │
+        ├─ UniSSO 本地库命中 ──────────→ 直接登录（不发任何代理调用）
+        ├─ 集市 SSE 上游命中 ──────────→ 院内账号登录
+        └─ 遍历密码上游（含你的平台）
+              │  POST {api_base}{verify_path}   ← 密钥头
+              ├─ 401 密码错误 → 记一次失败，继续下一上游
+              └─ 200 验证通过 → 三级匹配：
+                    ① user_identities(provider=你的id) 已绑定 → 直接登录
+                    ② 同 email 已有 UniSSO 账号   → 绑定 + 采纳该密码
+                    ③ 都没有                      → JIT 建 UniSSO 新账号
+                  此后该用户密码归 UniSSO（本地库），不再走代理
+```
+
+**重要语义**：路径 B 只在「本地不命中」时触发——即用户一旦登录成功过一次（密码被采纳），后续登录是纯本地的。你的 verify 端点只会收到**尚未迁移**用户的密码。
+
+### 1) 你要实现的 verify 端点（应用侧）
+
+```
+POST {api_base}{verify_path}        # 仅集群内网可达即可，不必暴露公网
+Content-Type: application/json
+X-Upstream-Proxy: <与 UniSSO 约定的共享密钥>     # 头名可配置
+
+{"login": "<用户输入的邮箱或用户名>", "password": "<明文密码>"}
+```
+
+响应（**账号 id 允许 JSON 数字或字符串**，两种都会被接受）：
+
+```json
+// 验证通过
+{"code": 200, "account": {"id": 106, "email": "user@sysu.edu.cn", "username": "alice"}}
+
+// 账号不存在 / 密码错误（用户视角必须是普通"登录失败"）
+{"code": 401, "msg": "invalid_credentials"}
+
+// 账号被封禁（建议，UniSSO 视为验证失败）
+{"code": 403, "msg": "banned"}
+```
+
+实现要点：
+- **常量时间比较密钥头**（如 `crypto.timingSafeEqual`），不要 `==`。
+- **独立限流**（如 300 次/10min/来源 IP），与你自己登录接口的限流分开。
+- 只返回 id/email/username 概要，**不要**返回 token、hash 或其他字段。
+- login 字段按你自己的判别习惯处理（email OR username 均可；UniSSO 不做 `@` 门控）。
+
+### 2) 配置接入（UniSSO 管理员侧）
+
+上游列表是**实例级配置**（不占你的应用配额，管理员操作）。提供两种注入方式：
+
+```jsonc
+// 方式一：env UPSTREAMS_JSON（适合 docker/compose 注入）
+UPSTREAMS_JSON='[{"id":"myapp","api_base":"http://group-myapp.clouds.svc:8080",
+  "verify_path":"/internal/unisso/verify","proxy_secret":"...","auth_header":"X-Upstream-Proxy"}]'
+
+// 方式二：UPSTREAMS_FILE 指向同构 JSON 文件
+// （supervisor 的 environment= 值内无法嵌引号，用这种方式）
+UPSTREAMS_FILE=/path/to/upstreams.json
+```
+
+字段：`id`（provider 名，写进 `user_identities.provider`，全局唯一建议用你的应用名）、`api_base`、`verify_path`（默认 `/internal/unisso/verify`）、`proxy_secret`（必填）、`auth_header`（默认 `X-Upstream-Proxy`）。**缺 id / api_base / proxy_secret 的条目会被直接丢弃**——没有密钥的 verify 端点等于公开密码预言机。
+
+### 3) 匹配与冲突规则
+
+- 邮箱两边统一 lowercase 后比较；username 大小写不敏感（两边库都是 `utf8mb4_unicode_ci`）。
+- **email 命中即绑定**：你的用户用注册邮箱在 UniSSO 已有账号时，首次上游登录会把两个账号绑成同一身份，并且 UniSSO 侧密码**更新为用户刚输入的这一个**（因为刚由你的平台验证过）。要拒绝该行为请提前和管理员沟通——默认策略就是「密码采纳」。
+- JIT 建号时 username 撞名自动回退 `{id}_{账号id}`；无邮箱的用户分配 `{账号id}@{id}.local` 占位邮箱。
+- 一个上游账号只能绑定一个 UniSSO 用户（`user_identities` 唯一）；反向冲突返回 `403 upstream_bind_conflict`。
+- 撤销 / 解绑：走 UniSSO 个人中心的身份管理（`GET /api/identities` / `DELETE /api/identities/{id}`）。
+
+### 4) 验收清单（迁移）
+
+- 未迁移老用户：在 sso 直接输你平台账密 → 登录成功，`user_identities` 出现 `(provider=你的id, provider_user_id=账号id)`
+- 同 email 已有 UniSSO 账号：登录后绑定，且旧 UniSSO 密码被替换为新输入的
+- 第二次登录：**本地命中**（你的 verify 端点收不到第二次调用，可用日志验证）
+- 密码错误：普通 401 提示，不泄漏「该账号在上游存在」
+- 无密钥调用你的 verify 端点：401 拒绝
+- 迁移稳定后想停止代理：删掉 UPSTREAMS 配置即可，已绑定/已建的账号不受影响
+
 ## 错误契约
 
 | 端点 | 情况 | 返回 |
