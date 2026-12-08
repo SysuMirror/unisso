@@ -145,6 +145,31 @@ void authLogin(const Request& req, Response& res) {
         }
     }
 
+    // Last upstream fallback: sysudate (FancyU). Existing sysudate users
+    // (campus-email accounts) log in here for the first time; a verified
+    // account is matched by bound identity or email, else created. Unlike
+    // SSE, sysudate also accepts usernames, so no '@' gating here.
+    if (!authenticated && AppConfig::get().sysudateEnabled) {
+        sysudate::Profile profile;
+        std::string sysudateError;
+        if (sysudate::verify(identifier, password, profile, sysudateError)) {
+            std::string rejectReason;
+            auto sysudateUser = sysudate::upsertUser(profile, password, &rejectReason);
+            if (sysudateUser && sysudateUser->isActive) {
+                user = sysudateUser;
+                authenticated = true;
+            } else if (!rejectReason.empty()) {
+                recordFailure(email, ip);
+                http::error(res, 403, "sysudate_bind_conflict",
+                            "该 sysudate 账号已绑定其他 UniSSO 账号，请联系管理员处理。");
+                return;
+            }
+        } else if (!sysudateError.empty() && sysudateError != "invalid_credentials") {
+            std::cerr << "[sysudate] login failed for " << identifier << ": "
+                      << sysudateError << std::endl;
+        }
+    }
+
     if (!authenticated) {
         recordFailure(email, ip);
         http::error(res, 401, "invalid_credentials", "邮箱或密码错误");

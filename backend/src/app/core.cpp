@@ -151,6 +151,11 @@ void AppConfig::load() {
     smtpStartTls = util::envBool("UNISSO_SMTP_STARTTLS", yBool("smtp.starttls", false));
 
     sseEnabled = util::envBool("SSE_ENABLED", yBool("sse.enabled", true));
+    sysudateEnabled = util::envBool("SYSUDATE_ENABLED", yBool("sysudate.enabled", false));
+    sysudateApiBase = util::env("SYSUDATE_API_BASE",
+                                yStr("sysudate.api_base",
+                                     "http://group-sysudate.clouds.svc.cluster.local:8080"));
+    sysudateProxySecret = util::env("SYSUDATE_PROXY_SECRET", yStr("sysudate.proxy_secret", ""));
     sseApiBase = util::env("SSE_API_BASE", yStr("sse.api_base", "https://ssemarket.cn/api"));
     sseWebBase = util::env("SSE_WEB_BASE", yStr("sse.web_base", "https://ssemarket.cn"));
     sseAesKey = util::env("SSE_AES_KEY", yStr("sse.aes_key", "<AES_KEY>"));

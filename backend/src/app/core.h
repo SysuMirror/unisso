@@ -61,6 +61,10 @@ struct AppConfig {
     bool smtpStartTls = false;
 
     bool sseEnabled = true;
+    // sysudate (FancyU) upstream: proxy password verification for JIT logins.
+    bool sysudateEnabled = false;
+    std::string sysudateApiBase = "http://group-sysudate.clouds.svc.cluster.local:8080";
+    std::string sysudateProxySecret;
     std::string sseApiBase = "https://ssemarket.cn/api";
     std::string sseWebBase = "https://ssemarket.cn";
     std::string sseAesKey = "<AES_KEY>";
@@ -534,6 +538,22 @@ bool spaFallback(const Request& req, Response& res);
 // Idempotent schema upgrades.
 namespace migrations {
 void run();
+}
+
+// sysudate (FancyU) upstream account-password login adapter: proxy verify +
+// identity/email match JIT, mirroring the sse:: model.
+namespace sysudate {
+struct Profile {
+    std::string accountId;   // sysudate accounts.id
+    std::string email;
+    std::string username;
+};
+bool verify(const std::string& login, const std::string& password,
+            Profile& profile, std::string& error);
+// rejectReason (optional) explains a null return; currently unused (reserved
+// for future bind-refusal cases).
+std::optional<User> upsertUser(const Profile& profile, const std::string& password,
+                               std::string* rejectReason = nullptr);
 }
 
 // SSE Market (院内侧) account-password login adapter.
