@@ -79,7 +79,7 @@ struct AppConfig {
     std::vector<UpstreamConfig> upstreams;
     std::string sseApiBase = "https://ssemarket.cn/api";
     std::string sseWebBase = "https://ssemarket.cn";
-    std::string sseAesKey = "<AES_KEY>";
+    std::string sseAesKey;
     int sseCacheSeconds = 604800;
 
     bool sseOauthEnabled = false;

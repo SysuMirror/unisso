@@ -196,7 +196,7 @@ void AppConfig::load() {
     }
     sseApiBase = util::env("SSE_API_BASE", yStr("sse.api_base", "https://ssemarket.cn/api"));
     sseWebBase = util::env("SSE_WEB_BASE", yStr("sse.web_base", "https://ssemarket.cn"));
-    sseAesKey = util::env("SSE_AES_KEY", yStr("sse.aes_key", "<AES_KEY>"));
+    sseAesKey = util::env("SSE_AES_KEY", yStr("sse.aes_key", ""));
     sseCacheSeconds = util::envInt("SSE_CACHE_SECONDS", yInt("sse.cache_seconds", 604800));
     sseOauthAppId = util::env("SSE_OAUTH_APP_ID", yStr("sse_oauth.app_id", ""));
     sseOauthAppSecret = util::env("SSE_OAUTH_APP_SECRET", yStr("sse_oauth.app_secret", ""));

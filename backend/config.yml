@@ -58,11 +58,11 @@ smtp:
   starttls: false
 
 sse:
-  # 院子账号密码登录（sse-login.md 方案 B）。AES key 在前端 bundle 中公开。
+  # 院子账号密码登录（sse-login.md 方案 B）。AES key 只从 SSE_AES_KEY 环境变量读取，禁止写入仓库。
   enabled: true
   api_base: https://ssemarket.cn/api
   web_base: https://ssemarket.cn
-  aes_key: "<AES_KEY>"
+  aes_key: ""
   cache_seconds: 604800
 
 web:

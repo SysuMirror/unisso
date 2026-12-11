@@ -72,7 +72,7 @@ HttpResult httpRequest(const std::string& url, const std::string& method,
 std::string aesEncrypt(const std::string& plain) {
     auto& cfg = AppConfig::get();
     std::string key = cfg.sseAesKey;
-    if (key.size() != 16) key = "<AES_KEY>";
+    if (key.size() != 16) return "";  // 未配置 SSE_AES_KEY 时拒绝加密，避免使用内置密钥
     std::string ivHex = util::hex(util::sha256Raw(key));
     std::string iv = ivHex.substr(0, 16);
 
