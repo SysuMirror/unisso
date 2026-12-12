@@ -8,17 +8,25 @@
       <button class="btn btn-primary" type="button" @click="openCreate">添加用户</button>
     </div>
 
+    <div class="user-search">
+      <input v-model.trim="query" class="form-input" type="search"
+             placeholder="搜索用户名、姓名、邮箱、学号或用户 ID" />
+      <span class="text-sm text-secondary">
+        共 {{ users.length }} 位用户<template v-if="query">，匹配 {{ filteredUsers.length }} 位</template>
+      </span>
+    </div>
+
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
     <div v-if="loading" class="loading-line"><span class="spinner"></span>加载中…</div>
 
     <div v-else class="panel">
-      <div class="table-wrap">
+      <div v-if="filteredUsers.length" class="table-wrap">
         <table class="table">
           <thead>
             <tr><th>用户</th><th>邮箱</th><th>角色</th><th>状态</th><th>最后登录</th><th>操作</th></tr>
           </thead>
           <tbody>
-            <tr v-for="u in users" :key="u.id">
+            <tr v-for="u in filteredUsers" :key="u.id">
               <td>
                 <div class="cell-ident">
                   <span class="user-avatar">{{ (u.full_name || u.username || u.email || '?').slice(0, 1).toUpperCase() }}</span>
@@ -33,6 +41,7 @@
                 <div class="tag-row">
                   <span v-if="u.is_super_admin" class="badge badge-super">超级管理员</span>
                   <span v-else-if="u.is_admin" class="badge badge-admin">管理员</span>
+                  <span v-if="u.is_internal" class="badge badge-success">学院成员</span>
                 </div>
               </td>
               <td>
@@ -43,6 +52,9 @@
               <td class="text-secondary">{{ u.last_login_at ? formatDate(u.last_login_at) : '从未登录' }}</td>
               <td>
                 <div class="row-actions">
+                  <button class="btn btn-secondary btn-sm" type="button" @click="toggleInternal(u)">
+                    {{ u.is_internal ? '取消学院成员' : '设为学院成员' }}
+                  </button>
                   <template v-if="u.id !== me?.id">
                     <button class="btn btn-secondary btn-sm" type="button" @click="toggleSuper(u)">
                       {{ u.is_super_admin ? '取消超管' : '设为超管' }}
@@ -58,6 +70,10 @@
             </tr>
           </tbody>
         </table>
+      </div>
+      <div v-else class="empty-state">
+        <h3>没有匹配的用户</h3>
+        <p>换个关键词试试，或清空搜索条件查看全部用户。</p>
       </div>
     </div>
 
@@ -105,11 +121,22 @@ import { api } from '../api'
 import { store } from '../store'
 
 const users = ref([])
+const query = ref('')
 const loading = ref(true)
 const error = ref('')
 const submitting = ref(false)
 const showCreate = ref(false)
 const me = computed(() => store.user)
+
+const filteredUsers = computed(() => {
+  const needle = query.value.toLowerCase()
+  if (!needle) return users.value
+  return users.value.filter((u) =>
+    [u.username, u.full_name, u.email, u.student_id, u.id]
+      .filter(Boolean)
+      .some((value) => String(value).toLowerCase().includes(needle))
+  )
+})
 
 const form = reactive({
   username: '',
@@ -169,6 +196,25 @@ async function createUser() {
   }
 }
 
+async function toggleInternal(u) {
+  const next = !u.is_internal
+  const name = u.full_name || u.username || u.email
+  const message = next
+    ? `将「${name}」设为学院成员（院内身份）？`
+    : `取消「${name}」的学院成员身份？`
+  if (!confirm(message)) return
+  error.value = ''
+  try {
+    await api('/api/admin/users/' + u.id, {
+      method: 'PUT',
+      body: { is_internal: next }
+    })
+    await load()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
 async function toggleSuper(u) {
   const next = !u.is_super_admin
   const name = u.full_name || u.username || u.email
@@ -222,5 +268,28 @@ onMounted(load)
   border-color: var(--brand);
   background: var(--brand);
   color: #fff;
+}
+
+.user-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.user-search .form-input {
+  max-width: 360px;
+}
+
+@media (max-width: 640px) {
+  .user-search {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .user-search .form-input {
+    max-width: none;
+  }
 }
 </style>

@@ -637,6 +637,7 @@ void adminUsersUpdate(const Request& req, Response& res) {
     std::string isAdminValue = http::input(req, "is_admin");
     std::string isSuperValue = http::input(req, "is_super_admin");
     std::string isDevValue = http::input(req, "is_developer");
+    std::string isInternalValue = http::input(req, "is_internal");
     std::string fullName = util::trim(http::input(req, "full_name"));
     std::string studentId = util::trim(http::input(req, "student_id"));
     std::string username = util::trim(http::input(req, "username"));
@@ -674,6 +675,10 @@ void adminUsersUpdate(const Request& req, Response& res) {
     }
     if (!isDevValue.empty())
         sets.push_back("is_developer=" + std::string(isDevValue == "true" || isDevValue == "1" ? "1" : "0"));
+    // 学院成员（院内身份）：超级管理员可手动设置/取消。SSE 登录成功也会
+    // 自动把它置 1；这里允许管理员纠正误判或给线下核验过的账号补标记。
+    if (!isInternalValue.empty())
+        sets.push_back("is_internal=" + std::string(isInternalValue == "true" || isInternalValue == "1" ? "1" : "0"));
     if (!fullName.empty()) sets.push_back("full_name=" + Db::quote(fullName));
     if (!studentId.empty()) sets.push_back("student_id=" + Db::quote(studentId));
     if (!username.empty() && username != target->username) {
