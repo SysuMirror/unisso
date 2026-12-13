@@ -245,10 +245,8 @@ void AppConfig::load() {
     deployId = util::env("DEPLOY_ID", "");
 
     debug = util::envBool("UNISSO_DEBUG", false);
-    if (secretKey.empty()) {
-        // Registration code hashing needs a stable per-deployment secret.
-        secretKey = util::env("UNISSO_ADMIN_PASSWORD", "");
-    }
+    // Registration-code hashing requires UNISSO_SECRET_KEY; the legacy
+    // UNISSO_ADMIN_PASSWORD fallback has been removed.
 }
 
 // ===========================================================================
