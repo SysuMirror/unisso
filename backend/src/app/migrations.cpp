@@ -55,6 +55,8 @@ void run() {
     // POST /api/oauth/developer/update, the admin console through PUT
     // /api/admin/users/{id}.
     addColumn("users", "is_developer", "TINYINT(1) NOT NULL DEFAULT 0");
+    // 注册来源（渠道）：unisso 自有注册页 / turing 等代理入口。只做归因。
+    addColumn("users", "registration_source", "VARCHAR(64) NOT NULL DEFAULT ''");
     addColumn("applications", "m2m_enabled", "TINYINT(1) NOT NULL DEFAULT 0");
     // Two-track access: first-party platforms vs third-party OAuth applications.
     addColumn("applications", "kind", "VARCHAR(16) NOT NULL DEFAULT 'internal'");

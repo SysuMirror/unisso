@@ -157,7 +157,7 @@ bool rateLimited(const std::string& email, const std::string& ip) {
 std::string recordJson(const std::string& email, const std::string& passwordHash,
                        const std::string& username, const std::string& fullName,
                        const std::string& code, int sends,
-                       const std::string& inviteCode) {
+                       const std::string& inviteCode, const std::string& source) {
     std::map<std::string, JsonValue> record;
     record["email"] = JsonValue(email);
     record["password_hash"] = JsonValue(passwordHash);
@@ -166,6 +166,7 @@ std::string recordJson(const std::string& email, const std::string& passwordHash
     record["code_hash"] = JsonValue(codeHash(code));
     record["sends"] = jsonx::num(sends);
     record["invite_code"] = JsonValue(inviteCode);
+    record["source"] = JsonValue(source);
     record["expires_at"] = jsonx::num(util::nowEpoch() + 900);
     return jsonx::dump(record);
 }
@@ -192,12 +193,19 @@ bool sendCode(const std::string& email, const std::string& code, std::string& er
 bool start(const std::string& email, const std::string& plainPassword,
            const std::string& username, const std::string& fullName,
            const std::string& clientIp, const std::string& inviteCode,
+           const std::string& source,
            bool& sseCodeRequired, std::string& errorCode, std::string& errorMessage) {
     sseCodeRequired = false;
     errorMessage.clear();
     auto& cfg = AppConfig::get();
     if (!cfg.emailAvailable()) {
         errorCode = "email_unavailable";
+        return false;
+    }
+    // 发起注册就查重，避免用户走完验证码流程才被告知邮箱已存在。
+    if (repo::findUserByEmail(email)) {
+        errorCode = "conflict";
+        errorMessage = "该邮箱已注册，请直接登录";
         return false;
     }
     if (rateLimited(email, clientIp)) {
@@ -222,7 +230,8 @@ bool start(const std::string& email, const std::string& plainPassword,
         errorCode = "email_unavailable";
         return false;
     }
-    std::string record = recordJson(email, passwordHash, username, fullName, code, 1, inviteCode);
+    std::string src = source.empty() ? "unisso" : source;
+    std::string record = recordJson(email, passwordHash, username, fullName, code, 1, inviteCode, src);
     Cache::set(pendingKey(email), record, 900);
     if (!sendCode(email, code, errorCode)) {
         Cache::del(pendingKey(email));
@@ -295,6 +304,7 @@ bool verify(const std::string& email, const std::string& code,
     }
 
     std::string inviteCode = jsonx::getString(record, "invite_code");
+    std::string source = jsonx::getString(record, "source");
     if (!inviteCode.empty()) {
         if (sseCode.empty() || password.empty()) {
             errorCode = "sse_code_required";
@@ -315,6 +325,11 @@ bool verify(const std::string& email, const std::string& code,
             errorCode = "persistence_unavailable";
             return false;
         }
+        if (!source.empty()) {
+            Db::exec("UPDATE users SET registration_source=" + Db::quote(source) +
+                     " WHERE id=" + Db::quote(sseUser->id));
+            sseUser->registrationSource = source;
+        }
         Cache::del(pendingKey(email));
         created = sseUser;
         return true;
@@ -334,6 +349,7 @@ bool verify(const std::string& email, const std::string& code,
     user.passwordHash = jsonx::getString(record, "password_hash");
     user.username = jsonx::getString(record, "username");
     user.fullName = jsonx::getString(record, "full_name");
+    user.registrationSource = source;
     user.isActive = true;
     user.isAdmin = false;
 

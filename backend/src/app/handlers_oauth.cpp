@@ -665,6 +665,7 @@ std::map<std::string, JsonValue> userClaimsJson(const User& user) {
     u["student_id"] = JsonValue(user.studentId);
     u["is_admin"] = JsonValue(user.isAdmin);
     u["is_super_admin"] = JsonValue(user.isSuperAdmin);
+    u["registration_source"] = JsonValue(user.registrationSource);
     return u;
 }
 

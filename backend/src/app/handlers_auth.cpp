@@ -1,6 +1,7 @@
 #include "core.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <regex>
 
@@ -22,6 +23,19 @@ bool validEmail(const std::string& email) {
 
 std::string loginAttemptKey(const std::string& ip, const std::string& email) {
     return "login_attempts:" + ip + ":" + (email.empty() ? "-" : email);
+}
+
+// 注册来源只做归因：归一化到小写 ASCII 标识，非法字符替换为 '-'。
+// 空值表示 UniSSO 自有注册页；代理入口（如 turing）由调用方显式传入。
+std::string registrationSource(const std::string& value) {
+    std::string src = util::lower(util::trim(value));
+    if (src.empty()) return "unisso";
+    if (src.size() > 64) src.resize(64);
+    for (char& c : src) {
+        unsigned char u = static_cast<unsigned char>(c);
+        if (!(std::isalnum(u) || c == '-' || c == '_' || c == '.' || c == ':')) c = '-';
+    }
+    return src;
 }
 
 bool isLocked(const std::string& email, const std::string& ip, long long& lockedUntil) {
@@ -271,16 +285,19 @@ void authRegister(const Request& req, Response& res) {
     }
 
     std::string inviteCode = util::trim(http::input(req, "invite_code"));
+    std::string source = registrationSource(http::input(req, "source"));
     std::string errorCode;
     std::string errorMessage;
     bool sseCodeRequired = false;
     if (!registration::start(email, password, username, fullName, http::clientIp(req),
-                             inviteCode, sseCodeRequired, errorCode, errorMessage)) {
+                             inviteCode, source, sseCodeRequired, errorCode, errorMessage)) {
         int status = errorCode == "rate_limited" ? 429
+                     : errorCode == "conflict" ? 409
                      : errorCode == "sse_email_failed" ? 400
                      : errorCode == "email_unavailable" ? 503 : 400;
         std::string message = !errorMessage.empty() ? errorMessage
                               : errorCode == "rate_limited" ? "操作过于频繁，请稍后再试"
+                              : errorCode == "conflict" ? "该邮箱已注册，请直接登录"
                               : errorCode == "sse_email_failed" ? "集市验证码发送失败"
                                                                : "邮件发送失败，请稍后重试";
         http::error(res, status, errorCode.empty() ? "email_unavailable" : errorCode, message);

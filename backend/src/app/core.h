@@ -248,6 +248,9 @@ struct User {
     // POST /api/oauth/developer/update or the admin console.
     bool isDeveloper = false;
     std::string sseUserId;
+    // 注册来源（渠道）。例如 turing、join；通过代理注册时由调用方传入，
+    // 仅用于归因与统计，不参与鉴权。UniSSO 自有注册页记为 unisso。
+    std::string registrationSource;
     std::string createdAt;
     std::string updatedAt;
     std::string lastLoginAt;
@@ -450,6 +453,7 @@ namespace registration {
 bool start(const std::string& email, const std::string& password,
            const std::string& username, const std::string& fullName,
            const std::string& clientIp, const std::string& inviteCode,
+           const std::string& source,
            bool& sseCodeRequired, std::string& errorCode, std::string& errorMessage);
 bool resend(const std::string& email, const std::string& clientIp,
             std::string& errorCode);

@@ -50,6 +50,7 @@ User mapUser(const std::map<std::string, std::string>& row) {
     user.isSuperAdmin = isTrue(get("is_super_admin"));
     user.isDeveloper = isTrue(get("is_developer"));
     user.sseUserId = get("sse_user_id");
+    user.registrationSource = get("registration_source");
     user.createdAt = get("created_at");
     user.updatedAt = get("updated_at");
     user.lastLoginAt = get("last_login_at");
@@ -171,7 +172,7 @@ bool createUser(const User& user) {
     std::string username = user.username.empty()
         ? "user_" + util::randomHex(4) : user.username;
     std::string sql =
-        "INSERT INTO users (id,email,email_verified,password_hash,username,full_name,student_id,avatar,is_active,is_admin,is_internal,sse_user_id,is_super_admin,created_at,updated_at) VALUES (" +
+        "INSERT INTO users (id,email,email_verified,password_hash,username,full_name,student_id,avatar,is_active,is_admin,is_internal,sse_user_id,is_super_admin,registration_source,created_at,updated_at) VALUES (" +
         Db::quote(user.id) + "," +
         Db::quote(util::lower(util::trim(user.email))) + "," +
         (user.emailVerified ? "1" : "0") + "," +
@@ -184,7 +185,8 @@ bool createUser(const User& user) {
         (user.isAdmin ? "1" : "0") + "," +
         (user.isInternal ? "1" : "0") + "," +
         Db::nullable(user.sseUserId) + "," +
-        (user.isSuperAdmin ? "1" : "0") + ",NOW(),NOW())";
+        (user.isSuperAdmin ? "1" : "0") + "," +
+        Db::quote(user.registrationSource) + ",NOW(),NOW())";
     return Db::exec(sql) > 0;
 }
 
@@ -350,6 +352,7 @@ JsonValue userJson(const User& user, bool withRelations) {
     obj["is_internal"] = JsonValue(user.isInternal);
     obj["is_super_admin"] = JsonValue(user.isSuperAdmin);
     obj["is_developer"] = JsonValue(user.isDeveloper);
+    obj["registration_source"] = JsonValue(user.registrationSource);
     obj["created_at"] = JsonValue(user.createdAt);
     obj["last_login_at"] = JsonValue(user.lastLoginAt);
     if (withRelations) {

@@ -616,6 +616,7 @@ void adminUsersCreate(const Request& req, Response& res) {
     user.fullName = fullName;
     user.isActive = true;
     user.isAdmin = isAdmin;
+    user.registrationSource = "admin";
     if (!repo::createUser(user)) {
         http::error(res, 500, "create_failed", "用户创建失败");
         return;

@@ -23,7 +23,7 @@
       <div v-if="filteredUsers.length" class="table-wrap">
         <table class="table">
           <thead>
-            <tr><th>用户</th><th>邮箱</th><th>角色</th><th>状态</th><th>最后登录</th><th>操作</th></tr>
+            <tr><th>用户</th><th>邮箱</th><th>角色</th><th>注册来源</th><th>状态</th><th>最后登录</th><th>操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="u in filteredUsers" :key="u.id">
@@ -43,6 +43,9 @@
                   <span v-else-if="u.is_admin" class="badge badge-admin">管理员</span>
                   <span v-if="u.is_internal" class="badge badge-success">学院成员</span>
                 </div>
+              </td>
+              <td>
+                <span class="text-sm text-secondary">{{ u.registration_source || '-' }}</span>
               </td>
               <td>
                 <span class="badge" :class="u.is_active ? 'badge-success' : 'badge-secondary'">
@@ -132,7 +135,7 @@ const filteredUsers = computed(() => {
   const needle = query.value.toLowerCase()
   if (!needle) return users.value
   return users.value.filter((u) =>
-    [u.username, u.full_name, u.email, u.student_id, u.id]
+    [u.username, u.full_name, u.email, u.student_id, u.id, u.registration_source]
       .filter(Boolean)
       .some((value) => String(value).toLowerCase().includes(needle))
   )

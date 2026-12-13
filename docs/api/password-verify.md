@@ -62,6 +62,7 @@ HTTP 200：
     "sse_sub": null,
     "internal": false,
     "developer": false,
+    "registration_source": "turing",
     "preferred_username": "example",
     "name": "",
     "email": "user@example.invalid",
@@ -85,6 +86,7 @@ HTTP 200：
 | `user.sse_sub` | string / null | 绑定的集市用户 ID，未绑定时为 `null`；与 UniSSO ID 分开保存 |
 | `user.internal` | boolean | 院内身份标记 |
 | `user.developer` | boolean | 当前开发者资格；严格等于 `true` 时才满足资格条件 |
+| `user.registration_source` | string | 注册来源（渠道）标识；UniSSO 自有注册页为 `unisso`，代理注册为调用方传入值 |
 | `user.preferred_username` | string | 用户名 |
 | `user.name` | string | 姓名，未填写时为空字符串 |
 | `user.email` | string | UniSSO 邮箱 |
